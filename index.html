@@ -190,6 +190,7 @@ function renderActivity(){
      if(uniqueDistractors.length>=matchingCount()-1) break;
    }
    const choices=shuffled([w,...uniqueDistractors]);
+   window.stage5Choices=choices;
    html+=`<div class="matching-prompt">
      <div class="small">Listen to the English word, then choose its Lao meaning.</div>
      <div class="word">${w.en}</div>
@@ -202,7 +203,7 @@ function renderActivity(){
    <h3>ເລືອກຄວາມໝາຍພາສາລາວ</h3>
    <div class="small">Choose the correct Lao meaning. The choices below are Lao only.</div>
    <div class="lao-choices">
-     ${choices.map(o=>`<button class="option lao-choice" onclick="answer(${JSON.stringify(o.lo)},${JSON.stringify(w.lo)})">${o.lo}</button>`).join("")}
+     ${choices.map((o,i)=>`<button type="button" class="option lao-choice" onclick="window.stage5AnswerClick(${i})">${o.lo}</button>`).join("")}
    </div>`;
  }
  if(s===5){
@@ -224,7 +225,41 @@ function renderActivity(){
  box.innerHTML=html;
 }
 function example(w){return ({apple:"I eat an apple.",banana:"I like bananas.",book:"This is my book.",dog:"The dog is friendly.",cat:"The cat is sleeping.",teacher:"She is a teacher.",water:"I drink water every day."})[w.toLowerCase()]||"I can see a "+w.toLowerCase()+"."}
-function answer(got,expected){quizCount++;let ok=got.toLowerCase().trim()===expected.toLowerCase().trim();if(ok)quizCorrect++;else wrong.push(words[idx%words.length]);let f=document.getElementById("answerFeedback");f.className="feedback";f.innerHTML=ok?"✅ Correct!":`❌ Not quite. Correct answer: <b>${expected}</b>`;setTimeout(nextWord,850)}
+window.stage5AnswerClick=function(choiceIndex){
+ const selected=window.stage5Choices&&window.stage5Choices[choiceIndex];
+ const current=words[idx%words.length];
+ const box=document.getElementById("activity");
+ if(!selected||!current||!box)return;
+ let f=document.getElementById("answerFeedback");
+ if(!f){f=document.createElement("div");f.id="answerFeedback";f.className="feedback";box.appendChild(f);}
+ if(f.dataset.answered==="1")return;
+ const norm=v=>String(v??"").normalize("NFC").replace(/\\s+/g," ").trim().toLocaleLowerCase();
+ const ok=norm(selected.lo)===norm(current.lo);
+ quizCount++;
+ if(ok)quizCorrect++;else wrong.push(current);
+ f.dataset.answered="1";
+ f.className="feedback";
+ f.textContent=ok?"✅ Correct! ຖືກຕ້ອງ!":"❌ Not quite. Correct answer: "+current.lo;
+ box.querySelectorAll(".lao-choice").forEach(b=>b.disabled=true);
+ const status=document.createElement("div");
+ status.className="small";
+ status.textContent=ok?"Good job!":"Please remember the correct Lao meaning.";
+ f.appendChild(status);
+ setTimeout(()=>{if(document.getElementById("activity")===box)nextWord();},1500);
+};
+function answer(got,expected){
+ const norm=v=>String(v??"").normalize("NFC").replace(/\s+/g," ").trim().toLocaleLowerCase();
+ const f=document.getElementById("answerFeedback");
+ if(!f || f.dataset.answered==="1")return;
+ f.dataset.answered="1";
+ quizCount++;
+ const ok=norm(got)===norm(expected);
+ if(ok)quizCorrect++;else wrong.push(words[idx%words.length]);
+ f.className="feedback";
+ f.innerHTML=ok?"✅ Correct! ຖືກຕ້ອງ!":`❌ Not quite. Correct answer: <b>${expected}</b>`;
+ document.querySelectorAll(".lao-choice").forEach(b=>b.disabled=true);
+ setTimeout(nextWord,1300);
+}
 function nextWord(){idx++;if(idx>=words.length){finishStage();return}renderActivity()}
 function finishStage(){
  let p=profile();p[currentTheme]=p[currentTheme]||{done:{},scores:{}};
