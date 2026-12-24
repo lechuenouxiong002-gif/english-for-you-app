@@ -226,26 +226,62 @@ function finishStage(){
 async function recordWord(target){
  const out=document.getElementById("speechResult");
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!out)return;
  if(location.protocol!=="https:" && location.hostname!=="localhost"){
-   out.innerHTML="<b>Microphone needs a secure website.</b><br>This file is open in an Android content:// preview. That preview cannot grant microphone access. The speaking feature will work after the site is published on an HTTPS address and opened in Chrome.";
-   return;
+   out.innerHTML="<b>Microphone needs a secure website.</b><br>Please open the published HTTPS website in Chrome.";return;
  }
- if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){out.textContent="This browser cannot access the microphone. Please open the website in an updated Chrome browser over HTTPS.";return;}
- if(!SR){out.textContent="Speech recognition is not supported in this browser. Please use an updated Google Chrome browser.";return;}
- out.textContent="Please allow microphone access when your browser asks…";
- let stream;
+ if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){out.textContent="This browser cannot access the microphone. Please use an updated Chrome browser over HTTPS.";return;}
+ if(!SR){out.textContent="Speech recognition is not supported in this browser. Please use updated Google Chrome.";return;}
+ out.textContent="Checking microphone permission…";
  try{
-   stream=await navigator.mediaDevices.getUserMedia({audio:true});
+   const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
    stream.getTracks().forEach(track=>track.stop());
  }catch(err){
-   const msg=err&&err.name==="NotAllowedError"?"Microphone permission was denied. Open Chrome site settings, allow Microphone, then reload the page.":err&&err.name==="NotFoundError"?"No microphone was found on this device.":"Could not access the microphone: "+(err&&err.message||"unknown error");
+   const msg=err&&err.name==="NotAllowedError"?"Microphone permission was denied. Allow Microphone in Chrome site settings, then reload.":err&&err.name==="NotFoundError"?"No microphone was found on this device.":"Could not access the microphone: "+(err&&err.message||"unknown error");
    out.textContent=msg;return;
  }
- const r=new SR();r.lang="en-US";r.interimResults=false;r.maxAlternatives=1;out.textContent="Listening… Say the word now.";
- r.onresult=e=>{const heard=e.results[0][0].transcript.toLowerCase().trim();const exact=heard===target.toLowerCase();const contains=heard.includes(target.toLowerCase());const score=exact?100:(contains?85:0);const p=profile();p.speaking=p.speaking||{};const old=p.speaking[target]||{latest:0,best:0};old.latest=score;old.best=Math.max(old.best,score);p.speaking[target]=old;save();out.innerHTML=`You said: <b>${heard}</b><br>Word-match estimate: <b>${score}%</b><br><span class="small">This checks whether the spoken text matches the target word. It is not a professional pronunciation-quality score.</span>`};
- r.onerror=e=>{let msg=e.error==="not-allowed"?"Chrome blocked microphone access. Check Site settings → Microphone → Allow, then reload.":e.error==="service-not-allowed"?"The speech service is unavailable in this browser or preview. Try the published HTTPS website in Chrome.":"Speech recognition error: "+e.error;out.textContent=msg};
- r.onend=()=>{};
- try{r.start()}catch(err){out.textContent="Could not start speech recognition. Please reload the HTTPS website and try again."}
+ const normalize=t=>(t||"").toLowerCase().replace(/[’']/g,"").replace(/[^a-z0-9\s-]/g," ").replace(/\s+/g," ").trim();
+ const wanted=normalize(target);
+ const levenshtein=(a,b)=>{
+   const row=Array.from({length:b.length+1},(_,i)=>i);
+   for(let i=1;i<=a.length;i++){
+     let prev=row[0];row[0]=i;
+     for(let j=1;j<=b.length;j++){
+       const old=row[j];row[j]=Math.min(row[j]+1,row[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=old;
+     }
+   }
+   return row[b.length];
+ };
+ const r=new SR();r.lang="en-US";r.interimResults=true;r.maxAlternatives=5;
+ let finalResult=null,finished=false;
+ const finish=message=>{if(finished)return;finished=true;out.innerHTML=message;};
+ out.innerHTML=`<b>Listening…</b><br>Say <b>${target}</b> clearly in a quiet place.`;
+ r.onresult=e=>{
+   let interim="";
+   for(let i=e.resultIndex;i<e.results.length;i++){const res=e.results[i];if(res.isFinal)finalResult=res;else interim+=res[0].transcript;}
+   if(interim&&!finalResult)out.innerHTML=`<b>Listening…</b><br>I hear: ${interim}`;
+   if(finalResult){
+     const choices=Array.from(finalResult).map(a=>({text:a.transcript.trim(),confidence:Number(a.confidence)||0}));
+     const exact=choices.find(a=>normalize(a.text)===wanted);
+     const best=exact||choices.sort((a,b)=>levenshtein(normalize(a.text),wanted)-levenshtein(normalize(b.text),wanted)||b.confidence-a.confidence)[0];
+     const heard=best?.text||"",confidence=best?.confidence||0,match=normalize(heard)===wanted;
+     const distance=levenshtein(normalize(heard),wanted),similarity=Math.max(0,Math.round((1-distance/Math.max(wanted.length,1))*100));
+     if(match&&(!confidence||confidence>=0.45)){
+       const data=profile();data.speaking=data.speaking||{};const old=data.speaking[target]||{latest:0,best:0};old.latest=100;old.best=Math.max(old.best,100);data.speaking[target]=old;save();
+       finish(`You said: <b>${heard}</b><br><b>Speech recognition: matched</b><br>Recognition confidence: ${confidence?Math.round(confidence*100)+"%":"not provided by this browser"}<br><span class="small">The system recognized the target word. This is not a pronunciation-quality score.</span><br><button class="btn" onclick="recordWord(${JSON.stringify(target)})">🎙️ Try again</button>`);
+     }else if(match){
+       finish(`I heard: <b>${heard}</b><br><b>Uncertain result</b> — the recognizer matched the word, but its confidence was low (${Math.round(confidence*100)}%).<br>Please try again slowly in a quiet place. No score was saved.<br><button class="btn primary" onclick="recordWord(${JSON.stringify(target)})">🎙️ Try again</button>`);
+     }else{
+       finish(`Target word: <b>${target}</b><br>System heard: <b>${heard||"No clear word"}</b><br>Text similarity: <b>${similarity}%</b><br><span class="small">This compares recognized text only. It cannot tell exactly which sound was pronounced incorrectly, so it will not count as a pronunciation score.</span><br><button class="btn primary" onclick="recordWord(${JSON.stringify(target)})">🎙️ Try again</button>`);
+     }
+   }
+ };
+ r.onerror=e=>{
+   const msg=e.error==="not-allowed"?"Chrome blocked microphone access. Check Site settings → Microphone → Allow.":e.error==="service-not-allowed"?"The browser speech service is unavailable. Check your internet connection or try Chrome.":e.error==="no-speech"?"No speech was detected. Move closer to the microphone and try again.":e.error==="audio-capture"?"The microphone could not capture audio. Check that it is connected and not being used by another app.":"Speech recognition error: "+e.error;
+   finish(msg+`<br><button class="btn primary" onclick="recordWord(${JSON.stringify(target)})">🎙️ Try again</button>`);
+ };
+ r.onend=()=>{if(!finished&&!finalResult)finish(`I couldn't hear a clear word. Please speak a little louder, reduce background noise, and try again.<br><button class="btn primary" onclick="recordWord(${JSON.stringify(target)})">🎙️ Try again</button>`);};
+ try{r.start();}catch(err){finish("Could not start speech recognition. Reload the HTTPS website and try again.");}
 }
 function ensureCustomSets(){
  if(!Array.isArray(db.customSets))db.customSets=[];
